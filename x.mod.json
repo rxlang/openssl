@@ -1,0 +1,15 @@
+{
+  "name": "openssl",
+  "scope": "rxlang",
+  "version": "0.1.0",
+  "entry": "src/main.x",
+  "export": "src/export.x",
+  "cxx": ["openssl"],
+  "deps": {},
+  "description": "OpenSSL 原生 C++ 包装库：TLS 客户端/服务端与内存 BIO 会话、证书/CA/自签名/CA 签发与校验、RSA/EC 密钥签名与加解密、哈希/HMAC/HKDF/PBKDF2、AES-GCM/ChaCha20-Poly1305 加密",
+  "license": "MIT",
+  "repository": "https://github.com/rxlang/openssl",
+  "tags": ["openssl", "tls", "ssl", "crypto", "aes-gcm", "rsa", "x509"],
+  "categories": ["security", "network"],
+  "publish": { "targets": ["github"] }
+}

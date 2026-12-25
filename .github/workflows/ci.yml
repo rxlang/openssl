@@ -1,0 +1,182 @@
+name: CI
+
+env:
+  XLANG_REF: aa4d295f6269faba685fb2ce39baa9e43f63b97d
+  OPENSSL_VERSION: 3.0.15
+  OSSL_ROOT: /tmp/ossl-cross
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  xen:
+    name: Build xen toolchain
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rxlang/x-lang
+          ref: ${{ env.XLANG_REF }}
+          path: x-lang
+      - name: Compile xen
+        run: |
+          make -C x-lang -j"$(nproc)"
+          mkdir -p "$RUNNER_TEMP/dist-bin"
+          cp x-lang/build/native/xen "$RUNNER_TEMP/dist-bin/xen"
+      - name: Upload xen binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: xen-bin
+          path: ${{ runner.temp }}/dist-bin/xen
+          retention-days: 7
+
+  build:
+    name: Build & test (${{ matrix.arch }})
+    needs: xen
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64, armv7, x86]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download xen binary
+        uses: actions/download-artifact@v4
+        with:
+          name: xen-bin
+          path: ${{ runner.temp }}/bin
+      - name: Put xen on PATH
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/xen"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install C++ toolchains
+        run: |
+          sudo apt-get update
+          PKGS="build-essential libssl-dev curl python3 python3-venv file"
+          case "${{ matrix.arch }}" in
+            aarch64) PKGS="$PKGS g++-aarch64-linux-gnu" ;;
+            armv7)   PKGS="$PKGS g++-arm-linux-gnueabihf" ;;
+            x86)     PKGS="$PKGS g++-i686-linux-gnu" ;;
+          esac
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y $PKGS
+      - name: Cache cross OpenSSL
+        if: matrix.arch != 'x86_64'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ossl-cross/${{ matrix.arch }}
+          key: ossl-${{ env.OPENSSL_VERSION }}-${{ matrix.arch }}-v1
+      - name: Build cross OpenSSL static libraries
+        if: matrix.arch != 'x86_64'
+        run: bash scripts/build_openssl_cross.sh ${{ matrix.arch }}
+      - name: Build ${{ matrix.arch }} native library
+        run: |
+          bash scripts/build.sh ${{ matrix.arch }}
+          file ".c++/${{ matrix.arch }}/openssl.so"
+      - name: Pack single-platform .xe
+        run: |
+          read NAME VER < <(python3 -c "import json; m=json.load(open('x.mod.json')); print(m['name'], m['version'])")
+          mkdir -p dist
+          xen pack . "--single-platform=${{ matrix.arch }}" -o "dist/${NAME}-${VER}-${{ matrix.arch }}.xe"
+          ls -lh "dist/${NAME}-${VER}-${{ matrix.arch }}.xe"
+      - name: Run native tests (x86_64)
+        if: matrix.arch == 'x86_64'
+        env:
+          XEN_BIN: ${{ runner.temp }}/bin/xen
+        run: python3 tests/test_openssl.py
+      - name: Upload .xe package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.arch }}
+          path: dist/openssl-*-${{ matrix.arch }}.xe
+          retention-days: 7
+      - name: Upload raw .so for all-arch bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: so-${{ matrix.arch }}
+          path: .c++/${{ matrix.arch }}/*.so
+          retention-days: 7
+
+  release:
+    name: GitHub Release & official registry publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [xen, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download xen binary
+        uses: actions/download-artifact@v4
+        with:
+          name: xen-bin
+          path: ${{ runner.temp }}/bin
+      - name: Put xen on PATH
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/xen"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+      - name: Download all platform packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          merge-multiple: true
+          path: dist
+      - name: Restore prebuilt .so trees for all-arch bundle
+        run: |
+          mkdir -p .c++/x86_64 .c++/aarch64 .c++/armv7 .c++/x86
+      - name: Download .so for x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: so-x86_64
+          path: .c++/x86_64
+      - name: Download .so for aarch64
+        uses: actions/download-artifact@v4
+        with:
+          name: so-aarch64
+          path: .c++/aarch64
+      - name: Download .so for armv7
+        uses: actions/download-artifact@v4
+        with:
+          name: so-armv7
+          path: .c++/armv7
+      - name: Download .so for x86
+        uses: actions/download-artifact@v4
+        with:
+          name: so-x86
+          path: .c++/x86
+      - name: Build all-arch bundle .xe and verify artifacts
+        run: |
+          read NAME VER < <(python3 -c "import json; m=json.load(open('x.mod.json')); print(m['name'], m['version'])")
+          xen pack . --targets x86_64,aarch64,armv7,x86 -o "dist/${NAME}-${VER}-all.xe"
+          for a in x86_64 aarch64 armv7 x86; do
+            test -s "dist/${NAME}-${VER}-${a}.xe"
+          done
+          ls -lh dist/
+      - name: Create or update GitHub Release with attachments
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.xe --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/*.xe --title "$TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
+      - name: Generate per-platform registry urls.json
+        run: |
+          python3 scripts/registry_urls.py dist "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" > urls.json
+          python3 -m json.tool urls.json
+      - name: Publish to official xen registry
+        env:
+          XEN_REGISTRY_TOKEN: ${{ secrets.XEN_REGISTRY_TOKEN }}
+        run: |
+          test -n "$XEN_REGISTRY_TOKEN" || { echo "缺少 XEN_REGISTRY_TOKEN secret" >&2; exit 1; }
+          xen publish . --scope rxlang --republish --urls-json "$(cat urls.json)"

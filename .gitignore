@@ -1,0 +1,22 @@
+# 预编译原生扩展产物（源码仓库不提交二进制，Release / 官方源分发）
+.c++/x86_64/
+.c++/aarch64/
+.c++/armv7/
+.c++/x86/
+*.so
+*.o
+
+# 打包与本地安装状态
+dist/
+build/
+.x/
+src/_x_/
+.xgit/
+x.lock.json
+*.xe
+
+# Python 测试缓存
+__pycache__/
+*.py[cod]
+.venv/
+venv/
