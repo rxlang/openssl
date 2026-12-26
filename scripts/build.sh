@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用法: bash scripts/build.sh [x86_64|aarch64|armv7|x86 ...]
+# 用法: bash scripts/build.sh [x86_64|aarch64|armv7|x86|aarch64-bionic|armv7-bionic ...]
 # 不传参数时只构建当前主机架构。
 set -euo pipefail
 
@@ -63,7 +63,25 @@ for arch in "${ARCHES[@]}"; do
         OSSL_INC=/tmp/ossl-install-x86/include; OSSL_LIBDIR=/tmp/ossl-install-x86/lib
       fi
       ;;
-    *) echo "未知架构 $arch（支持 x86_64/aarch64/armv7/x86）" >&2; exit 1 ;;
+    aarch64-bionic)
+      NDK=${ANDROID_NDK_ROOT:-/tmp/android-ndk-r27c}
+      TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+      CXX=${CXX_AARCH64_BIONIC:-$TC/aarch64-linux-android29-clang++}
+      STRIP=${STRIP_AARCH64_BIONIC:-$TC/llvm-strip}
+      OSSL_INC=${OSSL_INC_AARCH64_BIONIC:-${OSSL_ROOT:-/tmp/ossl-cross}/aarch64-bionic/include}
+      OSSL_LIBDIR=${OSSL_LIBDIR_AARCH64_BIONIC:-${OSSL_ROOT:-/tmp/ossl-cross}/aarch64-bionic/lib}
+      BIONIC=1
+      ;;
+    armv7-bionic)
+      NDK=${ANDROID_NDK_ROOT:-/tmp/android-ndk-r27c}
+      TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+      CXX=${CXX_ARMV7_BIONIC:-$TC/armv7a-linux-androideabi29-clang++}
+      STRIP=${STRIP_ARMV7_BIONIC:-$TC/llvm-strip}
+      OSSL_INC=${OSSL_INC_ARMV7_BIONIC:-${OSSL_ROOT:-/tmp/ossl-cross}/armv7-bionic/include}
+      OSSL_LIBDIR=${OSSL_LIBDIR_ARMV7_BIONIC:-${OSSL_ROOT:-/tmp/ossl-cross}/armv7-bionic/lib}
+      BIONIC=1
+      ;;
+    *) echo "未知架构 $arch（支持 x86_64/aarch64/armv7/x86/aarch64-bionic/armv7-bionic）" >&2; exit 1 ;;
   esac
   mkdir -p "$OUTBASE/$arch"
   echo "== building $NAME for $arch ($CXX) =="
@@ -71,11 +89,19 @@ for arch in "${ARCHES[@]}"; do
   if [ -f "$PKG_DIR/.c++/USE_OPENSSL" ]; then
     EXTRA_LIBS=("$OSSL_LIBDIR/libssl.a" "$OSSL_LIBDIR/libcrypto.a")
   fi
+  EXTRA_FLAGS=()
+  LINK_LIBS=(-ldl -lpthread)
+  if [ "${BIONIC:-0}" = "1" ]; then
+    # bionic 无独立 libpthread（已并入 libc），静态链 libc++ 避免依赖 libc++_shared.so
+    EXTRA_FLAGS=(-static-libstdc++ -lm)
+    LINK_LIBS=(-ldl)
+  fi
   "$CXX" -shared -fPIC -O2 -std=c++17 -Wall \
     -Wno-unused-function -Wno-unused-variable -Wno-unused-result \
+    "${EXTRA_FLAGS[@]}" \
     -I"$PKG_DIR/.c++" -I"$OSSL_INC" \
     -Wl,--exclude-libs,ALL \
-    "$SRC" "${EXTRA_LIBS[@]}" -ldl -lpthread \
+    "$SRC" "${EXTRA_LIBS[@]}" "${LINK_LIBS[@]}" \
     -o "$OUTBASE/$arch/$NAME.so"
   "$STRIP" --strip-debug "$OUTBASE/$arch/$NAME.so" 2>/dev/null || true
   ls -lh "$OUTBASE/$arch/$NAME.so"

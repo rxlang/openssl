@@ -26,7 +26,7 @@ def generate(pkg_dir, spec_path):
         "    h = os.getenv('HOME', '')",
         "    if h != '':",
         "        bases.append(h + '/.x/module/" + name + "/c++/')",
-        "    archs = ['x86_64', 'aarch64', 'armv7', 'x86']",
+        "    archs = ['x86_64', 'aarch64-bionic', 'armv7-bionic', 'aarch64', 'armv7', 'x86']",
         "    for b in bases:",
         "        for a in archs:",
         "            p = b + a + '/" + name + ".so'",

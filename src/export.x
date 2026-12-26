@@ -10,7 +10,7 @@ def _load_native_lib():
     h = os.getenv('HOME', '')
     if h != '':
         bases.append(h + '/.x/module/openssl/c++/')
-    archs = ['x86_64', 'aarch64', 'armv7', 'x86']
+    archs = ['x86_64', 'aarch64-bionic', 'armv7-bionic', 'aarch64', 'armv7', 'x86']
     for b in bases:
         for a in archs:
             p = b + a + '/openssl.so'

@@ -16,7 +16,7 @@ ver = json.load(open(os.path.join(PKG_DIR, "x.mod.json"), encoding="utf-8"))["ve
 
 dist_dir = sys.argv[1]
 base_url = sys.argv[2].rstrip("/")
-arches = sys.argv[3:] or ["x86_64", "aarch64", "armv7", "x86"]
+arches = sys.argv[3:] or ["x86_64", "aarch64", "armv7", "x86", "aarch64-bionic", "armv7-bionic"]
 
 items = []
 for arch in arches:

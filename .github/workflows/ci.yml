@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64, armv7, x86]
+        arch: [x86_64, aarch64, armv7, x86, aarch64-bionic, armv7-bionic]
     steps:
       - uses: actions/checkout@v4
       - name: Download xen binary
@@ -66,6 +66,21 @@ jobs:
             x86)     PKGS="$PKGS g++-i686-linux-gnu" ;;
           esac
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 $PKGS < /dev/null
+      - name: Cache Android NDK
+        if: contains(matrix.arch, 'bionic')
+        uses: actions/cache@v4
+        with:
+          path: /tmp/android-ndk-r27c
+          key: android-ndk-r27c-v1
+      - name: Install Android NDK r27c
+        if: contains(matrix.arch, 'bionic')
+        run: |
+          if [ ! -x /tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++ ]; then
+            curl -fL --retry 3 -o /tmp/android-ndk-r27c-linux.zip \
+              https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+            unzip -q /tmp/android-ndk-r27c-linux.zip -d /tmp
+          fi
+          /tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++ --version
       - name: Cache cross OpenSSL
         if: matrix.arch != 'x86_64'
         uses: actions/cache@v4
@@ -131,7 +146,7 @@ jobs:
           path: dist
       - name: Restore prebuilt .so trees for all-arch bundle
         run: |
-          mkdir -p .c++/x86_64 .c++/aarch64 .c++/armv7 .c++/x86
+          mkdir -p .c++/x86_64 .c++/aarch64 .c++/armv7 .c++/x86 .c++/aarch64-bionic .c++/armv7-bionic
       - name: Download .so for x86_64
         uses: actions/download-artifact@v4
         with:
@@ -152,11 +167,21 @@ jobs:
         with:
           name: so-x86
           path: .c++/x86
+      - name: Download .so for aarch64-bionic
+        uses: actions/download-artifact@v4
+        with:
+          name: so-aarch64-bionic
+          path: .c++/aarch64-bionic
+      - name: Download .so for armv7-bionic
+        uses: actions/download-artifact@v4
+        with:
+          name: so-armv7-bionic
+          path: .c++/armv7-bionic
       - name: Build all-arch bundle .xe and verify artifacts
         run: |
           read NAME VER < <(python3 -c "import json; m=json.load(open('x.mod.json')); print(m['name'], m['version'])")
-          xen pack . --targets x86_64,aarch64,armv7,x86 -o "dist/${NAME}-${VER}-all.xe"
-          for a in x86_64 aarch64 armv7 x86; do
+          xen pack . --targets x86_64,aarch64,armv7,x86,aarch64-bionic,armv7-bionic -o "dist/${NAME}-${VER}-all.xe"
+          for a in x86_64 aarch64 armv7 x86 aarch64-bionic armv7-bionic; do
             test -s "dist/${NAME}-${VER}-${a}.xe"
           done
           ls -lh dist/

@@ -3,6 +3,8 @@
 .c++/aarch64/
 .c++/armv7/
 .c++/x86/
+.c++/aarch64-bionic/
+.c++/armv7-bionic/
 *.so
 *.o
 
